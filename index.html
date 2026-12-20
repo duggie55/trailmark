@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1f2d27">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Trailmark</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{color-scheme:light dark;--bg:#f3efe6;--card:#fffdf8;--ink:#1d2a24;--mute:#5f6b64;--line:#ddd6c8;--acc:#f05a28;--deep:#1f2d27;--blue:#2f6bd6;--ok:#2f9e6b;--warn:#c99500;--bad:#d64545}
+@media (prefers-color-scheme:dark){:root{--bg:#121714;--card:#1d2521;--ink:#e9efe9;--mute:#9aa8a0;--line:#2f3a35}}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;display:flex;flex-direction:column}
+button,input,textarea,select{font:inherit;color:inherit}
+button{cursor:pointer;border:0;border-radius:12px;min-height:44px;padding:0 16px;background:var(--line);font-weight:600}
+button:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.pri{background:var(--acc);color:#fff}
+.dark{background:var(--deep);color:#fff}
+.ghost{background:transparent;border:1.5px solid var(--line)}
+.sm{min-height:38px;padding:0 12px;font-size:14px;border-radius:10px}
+input,textarea{width:100%;font-size:16px;padding:12px;border-radius:10px;border:1.5px solid var(--line);background:var(--bg)}
+a{color:var(--blue)}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{background:var(--deep);color:#fff;display:flex;align-items:center;gap:10px;padding:10px 14px;padding-top:max(10px,env(safe-area-inset-top))}
+header h1{font-size:20px;margin:0;letter-spacing:.2px;flex:1;display:flex;align-items:center;gap:8px}
+header h1 svg{flex:none}
+#gps{font-size:13px;font-weight:600;padding:5px 10px;border-radius:99px;background:#ffffff1f;display:flex;align-items:center;gap:6px;white-space:nowrap}
+#gps i{width:9px;height:9px;border-radius:50%;background:#999;display:inline-block}
+</style>
+<header>
+  <h1><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C8 2 5 5.1 5 9c0 5.2 7 13 7 13s7-7.8 7-13c0-3.9-3-7-7-7z" fill="#f05a28"/><circle cx="12" cy="9" r="2.6" fill="#fff"/></svg>Trailmark</h1>
+  <div id="gps" role="status"><i></i><span>Starting GPS…</span></div>
+</header>
+
+<style>
+main{flex:1;position:relative;overflow:hidden}
+.view{position:absolute;inset:0;overflow-y:auto;-webkit-overflow-scrolling:touch}
+#v-map{overflow:hidden}
+#map{position:absolute;inset:0;background:#d9dccf}
+.nomap{padding:40px 24px;text-align:center;color:#333}
+.fab{position:absolute;left:12px;right:12px;bottom:12px;display:flex;gap:10px;z-index:500}
+.fab button{flex:1;min-height:56px;font-size:17px;box-shadow:0 4px 14px #0004;display:flex;align-items:center;justify-content:center;gap:8px}
+#locate{position:absolute;right:12px;bottom:84px;z-index:500;width:48px;height:48px;padding:0;border-radius:50%;background:var(--card);box-shadow:0 3px 10px #0004;display:grid;place-items:center}
+#recbar{position:absolute;left:12px;right:12px;top:12px;z-index:600;background:var(--card);border-radius:14px;padding:10px 12px;display:flex;align-items:center;gap:12px;box-shadow:0 4px 14px #0003}
+#recbar b{color:var(--bad);display:flex;align-items:center;gap:6px;font-size:14px}
+#recbar b::before{content:"";width:10px;height:10px;border-radius:50%;background:var(--bad);animation:blink 1.2s infinite}
+@keyframes blink{50%{opacity:.25}}
+#recbar .st{flex:1;font-variant-numeric:tabular-nums;font-weight:600}
+#follow{position:absolute;left:12px;right:12px;top:12px;z-index:550;background:var(--card);border-radius:14px;padding:10px 12px;box-shadow:0 4px 14px #0003}
+#follow .t{font-weight:700;margin-bottom:2px}
+#follow .s{font-size:14px;color:var(--mute);margin-bottom:8px;font-variant-numeric:tabular-nums}
+#follow .row{display:flex;gap:8px;flex-wrap:wrap}
+.leaflet-popup-content{margin:12px;font:14px/1.4 system-ui,sans-serif}
+.pop img{width:180px;max-width:100%;border-radius:8px;display:block;margin:6px 0}
+.pop .row{display:flex;gap:6px;margin-top:6px}
+</style>
+<main>
+<section class="view" id="v-map">
+  <div id="map"></div>
+  <div id="recbar" hidden><b>REC</b><span class="st" id="recstat">0m 00s · 0 ft</span><button class="sm dark" data-act="stop-rec">Stop</button></div>
+  <div id="follow" hidden><div class="t" id="fname"></div><div class="s" id="fstat">Waiting for GPS…</div><div class="row"><button class="sm ghost" data-act="f-start">Go to start</button><button class="sm ghost" data-act="f-end">Go to end</button><button class="sm ghost" data-act="f-stop">Stop following</button></div></div>
+  <button id="locate" aria-label="Center on my location"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>
+  <div class="fab">
+    <button class="pri" data-act="mark"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C8 2 5 5.1 5 9c0 5.2 7 13 7 13s7-7.8 7-13c0-3.9-3-7-7-7zm0 9.5a2.5 2.5 0 110-5 2.5 2.5 0 010 5z"/></svg>Mark spot</button>
+    <button class="dark" id="recbtn" data-act="rec"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="#ff6b5b"/></svg>Record path</button>
+  </div>
+</section>
+
+<style>
+.list{padding:14px;padding-bottom:30px;max-width:720px;margin:0 auto}
+.list h2{font-size:26px;line-height:1.1;margin:6px 0 4px}
+.list .sub{color:var(--mute);margin:0 0 14px;font-size:15px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:10px;display:grid;grid-template-columns:72px minmax(0,1fr);gap:12px}
+.card.nt{grid-template-columns:minmax(0,1fr)}
+.thumb{width:72px;height:72px;border-radius:10px;background:var(--line);object-fit:cover;display:grid;place-items:center;padding:0;min-height:0}
+.card h3{margin:0;font-size:17px;line-height:1.25;overflow-wrap:anywhere}
+.meta{font-size:14px;color:var(--mute);margin:2px 0 8px;font-variant-numeric:tabular-nums}
+.meta strong{color:var(--acc)}
+.note{font-size:14px;margin:0 0 8px;overflow-wrap:anywhere}
+.acts{display:flex;flex-wrap:wrap;gap:6px}
+.empty{text-align:center;color:var(--mute);padding:40px 16px;border:2px dashed var(--line);border-radius:14px}
+</style>
+<section class="view" id="v-spots" hidden>
+  <div class="list"><h2>Saved spots</h2><p class="sub" id="spotsub">Closest first once GPS has a fix.</p><div id="spotlist"></div></div>
+</section>
+<section class="view" id="v-paths" hidden>
+  <div class="list"><h2>Recorded paths</h2><p class="sub">Follow one on the map to retrace it, or head back to its start.</p><div id="pathlist"></div></div>
+</section>
+
+<style>
+.set{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+.set h3{margin:0 0 6px;font-size:17px}
+.set p{margin:0 0 10px;font-size:15px;color:var(--mute)}
+.seg{display:flex;gap:6px}
+.seg button{flex:1;background:transparent;border:1.5px solid var(--line)}
+.seg button[aria-pressed=true]{background:var(--deep);color:#fff;border-color:var(--deep)}
+.set .acts button{flex:1 1 140px}
+.tips{margin:0;padding-left:20px;font-size:15px}
+.tips li{margin-bottom:6px}
+</style>
+<section class="view" id="v-more" hidden>
+  <div class="list">
+    <h2>Settings & backup</h2><p class="sub">Everything is saved on this phone only, inside this browser.</p>
+    <div class="set"><h3>Units</h3><div class="seg"><button data-units="imp">Feet & miles</button><button data-units="met">Meters & km</button></div></div>
+    <div class="set"><h3>Export</h3><p>GPX works in Google Earth, Gaia GPS, OsmAnd, CalTopo and most GPS apps. The backup file includes photos.</p>
+      <div class="acts"><button class="ghost" data-act="gpx-all">Export all as GPX</button><button class="ghost" data-act="backup">Download backup</button></div></div>
+    <div class="set"><h3>Import</h3><p>Restore a Trailmark backup, or load a GPX file to follow someone else's path.</p>
+      <div class="acts"><button class="ghost" data-act="import">Choose file…</button></div><input type="file" id="impfile" accept=".json,.gpx,application/json,application/gpx+xml,text/xml" hidden></div>
+    <div class="set"><h3>Tips for good results</h3><ul class="tips">
+      <li>While recording, keep Trailmark open and on screen. The app keeps the screen awake; if you switch apps, Android may pause GPS for the browser.</li>
+      <li>When marking a spot, wait a few seconds for the accuracy number to drop. The app keeps the best reading it sees while the form is open.</li>
+      <li>For the Go-to arrow, hold the phone flat. Wave it in a figure 8 if the compass seems off.</li>
+      <li>Phone GPS is usually good to about 10–30 ft in the open, and worse under trees or near cliffs.</li>
+      <li>Make a backup now and then. Clearing the browser's site data deletes your spots.</li></ul></div>
+    <p class="sub" id="storinfo"></p>
+  </div>
+</section>
+</main>
+
+<style>
+nav.tabs{display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+nav.tabs button{flex:1;background:transparent;border-radius:0;min-height:58px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:12px;color:var(--mute);font-weight:600}
+nav.tabs button svg{width:22px;height:22px}
+nav.tabs button[aria-current=page]{color:var(--acc)}
+</style>
+<nav class="tabs">
+  <button data-tab="map" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14"/></svg>Map</button>
+  <button data-tab="spots"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21s7-6.9 7-12a7 7 0 10-14 0c0 5.1 7 12 7 12z"/><circle cx="12" cy="9" r="2.5"/></svg>Spots</button>
+  <button data-tab="paths"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5" cy="19" r="2"/><circle cx="19" cy="5" r="2"/><path d="M7 19h8a3 3 0 000-6H9a3 3 0 010-6h8"/></svg>Paths</button>
+  <button data-tab="more"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg>More</button>
+</nav>
+
+<style>
+dialog{border:0;border-radius:18px;padding:0;background:var(--card);color:var(--ink);width:min(520px,calc(100vw - 20px));max-height:calc(100dvh - 20px)}
+dialog::backdrop{background:#000a}
+.dlg{padding:16px;display:grid;gap:12px}
+.dlg h2{margin:0;font-size:22px}
+.acc{font-size:14px;padding:8px 10px;border-radius:10px;background:var(--bg);font-variant-numeric:tabular-nums}
+.ph{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.ph img{width:96px;height:96px;object-fit:cover;border-radius:10px}
+.dlg .acts button{flex:1}
+label.lb{font-size:14px;font-weight:600;display:grid;gap:4px}
+#lightbox{background:#000;width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;border-radius:0}
+#lightbox img{width:100%;height:100%;object-fit:contain}
+#lightbox button{position:absolute;top:max(12px,env(safe-area-inset-top));right:12px;background:#fffc;color:#000}
+</style>
+<dialog id="sheet">
+  <form class="dlg" id="spotform">
+    <h2 id="sheettitle">Mark this spot</h2>
+    <div class="acc" id="sheetacc">Waiting for GPS…</div>
+    <label class="lb">Name<input id="sname" maxlength="80" placeholder="e.g. Truck parked, Elk wallow, Good fishing hole" autocomplete="off"></label>
+    <label class="lb">Note (optional)<textarea id="snote" rows="2" maxlength="500" placeholder="Anything that helps you find it again"></textarea></label>
+    <div class="ph"><img id="sprev" alt="Photo preview" hidden><button type="button" class="ghost" data-act="photo" id="photobtn">Add photo</button><button type="button" class="ghost sm" data-act="nophoto" id="nophoto" hidden>Remove photo</button></div>
+    <input type="file" id="photofile" accept="image/*" capture="environment" hidden>
+    <div class="acts" style="display:flex;gap:10px"><button type="button" class="ghost" data-act="sheet-cancel">Cancel</button><button type="submit" class="pri" id="savebtn">Save spot</button></div>
+  </form>
+</dialog>
+<dialog id="lightbox"><img id="lbimg" alt="Spot photo"><button data-act="lb-close">Close</button></dialog>
+
+<style>
+#nav{position:fixed;inset:0;z-index:2000;background:var(--deep);color:#fff;display:flex;flex-direction:column;padding:max(14px,env(safe-area-inset-top)) 16px max(16px,env(safe-area-inset-bottom))}
+#nav .top{display:flex;align-items:center;gap:10px}
+#nav .top h2{flex:1;margin:0;font-size:22px;line-height:1.15;overflow-wrap:anywhere}
+#nav .top button{background:#ffffff22;color:#fff}
+#nav .dial{flex:1;display:grid;place-items:center;min-height:0}
+#arrow{width:min(70vw,46vh);height:min(70vw,46vh)}
+#nav .dist{font-size:clamp(48px,15vw,84px);font-weight:800;line-height:1;text-align:center;font-variant-numeric:tabular-nums}
+#nav .dir{text-align:center;font-size:18px;opacity:.85;margin:6px 0 2px;font-variant-numeric:tabular-nums}
+#nav .hint{text-align:center;font-size:14px;opacity:.7;margin-bottom:12px}
+#nav .here{background:var(--ok);color:#fff;text-align:center;font-weight:700;font-size:20px;border-radius:12px;padding:10px;margin-bottom:10px}
+#nav .bot{display:flex;gap:10px;align-items:center}
+#nav .bot img{width:64px;height:64px;border-radius:10px;object-fit:cover;flex:none}
+#nav .bot button{flex:1;background:#ffffff22;color:#fff}
+#toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#111e;color:#fff;padding:10px 16px;border-radius:12px;z-index:3000;font-size:15px;max-width:90vw;text-align:center}
+</style>
+<div id="nav" hidden>
+  <div class="top"><h2 id="navname">Spot</h2><button data-act="nav-close">Close</button></div>
+  <div class="dial"><svg id="arrow" viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="96" fill="none" stroke="#ffffff30" stroke-width="3"/><text x="100" y="22" text-anchor="middle" fill="#ffffff70" font-size="14" font-weight="700" id="nlabel"></text><g id="arw"><path d="M100 26 148 150 100 124 52 150z" fill="#f05a28" stroke="#fff" stroke-width="4" stroke-linejoin="round"/></g></svg></div>
+  <div class="here" id="navhere" hidden>You're here</div>
+  <div class="dist" id="navdist">–</div>
+  <div class="dir" id="navdir">Waiting for GPS…</div>
+  <div class="hint" id="navhint"></div>
+  <div class="bot"><img id="navimg" alt="Spot photo" hidden><button data-act="nav-map">Show on map</button><a id="navgmaps" class="sm" style="color:#fff;font-size:14px" target="_blank" rel="noopener">Driving directions</a></div>
+</div>
+<div id="toast" hidden></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+const R=6371008.8, rad=x=>x*Math.PI/180, dg=x=>x*180/Math.PI;
+const hav=(a,b,c,d)=>{const h=Math.sin(rad(c-a)/2)**2+Math.cos(rad(a))*Math.cos(rad(c))*Math.sin(rad(d-b)/2)**2;return 2*R*Math.asin(Math.min(1,Math.sqrt(h)))};
+const brg=(a,b,c,d)=>{const y=Math.sin(rad(d-b))*Math.cos(rad(c)),x=Math.cos(rad(a))*Math.sin(rad(c))-Math.sin(rad(a))*Math.cos(rad(c))*Math.cos(rad(d-b));return (dg(Math.atan2(y,x))+360)%360};
+const DIRS=['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'];
+const dirName=b=>DIRS[Math.round(b/22.5)%16];
+const ls={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:v}catch(e){return d}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+let units=ls.get('tm_units','imp');
+function fmtD(m){if(m==null||isNaN(m))return '–';if(units==='imp'){const ft=m*3.28084;if(ft<528)return Math.round(ft)+' ft';const mi=m/1609.344;return (mi<10?mi.toFixed(2):mi.toFixed(1))+' mi'}return m<1000?Math.round(m)+' m':(m/1000).toFixed(m<10000?2:1)+' km'}
+const fmtAcc=m=>units==='imp'?'±'+Math.round(m*3.28084)+' ft':'±'+Math.round(m)+' m';
+const fmtEle=m=>m==null?'':(units==='imp'?Math.round(m*3.28084).toLocaleString()+' ft':Math.round(m)+' m');
+function fmtDur(ms){const s=Math.max(0,Math.round(ms/1000)),h=Math.floor(s/3600),mi=Math.floor(s%3600/60),se=s%60;return h?`${h}h ${String(mi).padStart(2,'0')}m`:`${mi}m ${String(se).padStart(2,'0')}s`}
+const fmtDate=t=>new Date(t).toLocaleString([],{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'});
+let tt;function toast(m,ms=2600){const t=$('#toast');t.textContent=m;t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>t.hidden=true,ms)}
+
+/* ---------- storage (IndexedDB) ---------- */
+const DB={db:null,
+ open(){return new Promise((res,rej)=>{const r=indexedDB.open('trailmark',1);r.onupgradeneeded=()=>{const d=r.result;['spots','tracks','photos'].forEach(n=>d.objectStoreNames.contains(n)||d.createObjectStore(n,{keyPath:'id'}))};r.onsuccess=()=>{this.db=r.result;res()};r.onerror=()=>rej(r.error)})},
+ run(store,mode,fn){return new Promise((res,rej)=>{const t=this.db.transaction(store,mode),q=fn(t.objectStore(store));t.oncomplete=()=>res(q?q.result:undefined);t.onerror=()=>rej(t.error)})},
+ all(s){return this.run(s,'readonly',o=>o.getAll())},get(s,id){return this.run(s,'readonly',o=>o.get(id))},
+ put(s,v){return this.run(s,'readwrite',o=>o.put(v))},del(s,id){return this.run(s,'readwrite',o=>o.delete(id))}};
+let spots=[],tracks=[];const purl=new Map();
+async function photoURL(id){if(!id)return null;if(purl.has(id))return purl.get(id);const p=await DB.get('photos',id).catch(()=>null);if(!p)return null;const u=URL.createObjectURL(p.blob);purl.set(id,u);return u}
+function fillPhotos(root=document){root.querySelectorAll('img[data-photo]').forEach(async im=>{const u=await photoURL(im.dataset.photo);if(u){im.src=u;im.hidden=false}})}
+let persisted=false;function persist(){if(persisted)return;persisted=true;navigator.storage?.persist?.().catch(()=>{})}
+
+/* ---------- GPS ---------- */
+let fix=null,centered=false;
+function onPos(p){const c=p.coords;fix={lat:c.latitude,lon:c.longitude,alt:c.altitude,acc:c.accuracy,t:p.timestamp||Date.now(),hd:c.heading,sp:c.speed};
+ const pill=$('#gps'),col=fix.acc<=15?'var(--ok)':fix.acc<=40?'var(--warn)':'var(--bad)';pill.querySelector('i').style.background=col;pill.querySelector('span').textContent='GPS '+fmtAcc(fix.acc);
+ drawMe();if(!centered&&map){map.setView([fix.lat,fix.lon],16);centered=true}
+ if(rec)recPoint(fix);if($('#sheet').open)sheetFix();if(navT)updNav();if(follow)updFollow();
+ if(!$('#v-spots').hidden&&Date.now()-lastList>4000)renderSpots()}
+function onErr(e){$('#gps i').style.background='var(--bad)';$('#gps span').textContent=e.code===1?'Location blocked':'Searching…';if(e.code===1)toast('Location is blocked. Allow location for this site in Chrome settings, then reload.',6000)}
+function startGeo(){if(!navigator.geolocation){$('#gps span').textContent='No GPS';toast('This browser has no location support.');return}if(!isSecureContext){toast('GPS needs the app to be opened from an https:// address.',6000)}navigator.geolocation.watchPosition(onPos,onErr,{enableHighAccuracy:true,maximumAge:0,timeout:30000})}
+
+/* compass */
+let heading=null,hdAt=0;
+function onOri(e){let h=null;if(e.webkitCompassHeading!=null)h=e.webkitCompassHeading;else if(e.absolute&&e.alpha!=null)h=360-e.alpha;
+ if(h==null)return;h=(h+(screen.orientation?.angle||0)+360)%360;heading=h;hdAt=Date.now();if(navT)updNav()}
+addEventListener('deviceorientationabsolute',onOri);addEventListener('deviceorientation',onOri);
+async function askCompass(){try{if(typeof DeviceOrientationEvent!=='undefined'&&DeviceOrientationEvent.requestPermission)await DeviceOrientationEvent.requestPermission()}catch(e){}}
+
+/* wake lock */
+let wl=null;async function wakeOn(){try{if(navigator.wakeLock&&!wl){wl=await navigator.wakeLock.request('screen');wl.addEventListener('release',()=>wl=null)}}catch(e){}}
+function wakeOff(){if(!rec&&!navT&&wl){wl.release().catch(()=>{});wl=null}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&(rec||navT))wakeOn()});
+
+/* ---------- map ---------- */
+let map=null,L_spots,L_tracks,L_live,meDot,meAcc;
+function initMap(){if(!window.L){$('#map').innerHTML='<p class="nomap">The map needs an internet connection the first time it loads. Marking spots, recording paths and the Go-to arrow still work without it.</p>';return}
+ map=L.map('map',{zoomControl:false}).setView([39.5,-105.5],7);
+ const base={'Streets':L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'}),
+  'Topo':L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',{maxZoom:17,subdomains:'abc',attribution:'© OpenStreetMap, SRTM | © OpenTopoMap'}),
+  'Satellite':L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Imagery © Esri'})};
+ (base[ls.get('tm_base','Topo')]||base.Topo).addTo(map);
+ L.control.layers(base,null,{position:'topright'}).addTo(map);L.control.zoom({position:'topright'}).addTo(map);
+ map.on('baselayerchange',e=>ls.set('tm_base',e.name));
+ L_tracks=L.layerGroup().addTo(map);L_spots=L.layerGroup().addTo(map);
+ L_live=L.polyline([],{color:'#f05a28',weight:5,opacity:.9}).addTo(map);
+ map.on('popupopen',e=>fillPhotos(e.popup.getElement()))}
+function drawMe(){if(!map||!fix)return;const ll=[fix.lat,fix.lon];
+ if(!meDot){meAcc=L.circle(ll,{radius:fix.acc,color:'#2f6bd6',weight:1,fillOpacity:.12,interactive:false}).addTo(map);meDot=L.circleMarker(ll,{radius:8,color:'#fff',weight:3,fillColor:'#2f6bd6',fillOpacity:1,interactive:false}).addTo(map)}
+ else{meDot.setLatLng(ll);meAcc.setLatLng(ll).setRadius(fix.acc)}}
+function drawMap(){if(!map)return;L_spots.clearLayers();L_tracks.clearLayers();
+ tracks.filter(t=>!t.open).forEach(t=>{const f=follow&&follow.id===t.id;const pl=L.polyline(t.pts.map(p=>[p[0],p[1]]),{color:f?'#7b2fd6':'#2f6bd6',weight:f?7:4,opacity:f?.95:.75}).addTo(L_tracks);
+  pl.bindPopup(`<div class="pop"><b>${esc(t.name)}</b><br>${fmtD(t.dist)} · ${fmtDate(t.t0)}<div class="row"><button class="sm pri" data-act="follow" data-id="${t.id}">Follow</button></div></div>`);
+  if(t.pts.length)L.circleMarker([t.pts[0][0],t.pts[0][1]],{radius:5,color:'#fff',weight:2,fillColor:'#2f9e6b',fillOpacity:1}).bindTooltip('Start: '+esc(t.name)).addTo(L_tracks)});
+ spots.forEach(s=>{L.circleMarker([s.lat,s.lon],{radius:9,color:'#fff',weight:3,fillColor:'#f05a28',fillOpacity:1}).addTo(L_spots)
+  .bindPopup(`<div class="pop"><b>${esc(s.name)}</b>${s.photo?`<img data-photo="${s.photo}" alt="" hidden>`:''}${s.note?`<div>${esc(s.note)}</div>`:''}<div class="row"><button class="sm pri" data-act="go" data-id="${s.id}">Go here</button></div></div>`)});
+ if(rec)L_live.setLatLngs(rec.pts.map(p=>[p[0],p[1]]));else L_live.setLatLngs([])}
+function showOnMap(latlngs){tab('map');if(!map)return;setTimeout(()=>{map.invalidateSize();if(latlngs.length===1)map.setView(latlngs[0],17);else map.fitBounds(L.latLngBounds(latlngs),{padding:[40,40]})},60)}
+
+/* ---------- tabs ---------- */
+function tab(n){$$('.view').forEach(v=>v.hidden=v.id!=='v-'+n);$$('nav.tabs button').forEach(b=>b.dataset.tab===n?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));
+ if(n==='map'&&map)setTimeout(()=>map.invalidateSize(),30);if(n==='spots')renderSpots();if(n==='paths')renderPaths();if(n==='more')renderMore()}
+$$('nav.tabs button').forEach(b=>b.addEventListener('click',()=>tab(b.dataset.tab)));
+$('#locate').addEventListener('click',()=>{if(!fix)return toast('Waiting for a GPS fix…');if(map)map.setView([fix.lat,fix.lon],Math.max(map.getZoom(),16))});
+
+/* ---------- lists ---------- */
+let lastList=0;
+function renderSpots(){lastList=Date.now();const el=$('#spotlist');
+ if(!spots.length){el.innerHTML='<div class="empty">No spots yet. On the Map tab, tap <b>Mark spot</b> to save where you are, with an optional photo.</div>';return}
+ const arr=spots.map(s=>({s,d:fix?hav(fix.lat,fix.lon,s.lat,s.lon):null,b:fix?brg(fix.lat,fix.lon,s.lat,s.lon):null}));
+ arr.sort((a,b)=>a.d!=null?a.d-b.d:b.s.t-a.s.t);$('#spotsub').textContent=fix?'Closest first. Distances are straight-line.':'Newest first. Distances show once GPS has a fix.';
+ el.innerHTML=arr.map(({s,d,b})=>`<div class="card${s.photo?'':' nt'}">${s.photo?`<button class="thumb" data-act="view-photo" data-id="${s.photo}" aria-label="View photo"><img class="thumb" data-photo="${s.photo}" alt="" hidden></button>`:''}
+  <div><h3>${esc(s.name)}</h3><div class="meta">${d!=null?`<strong>${fmtD(d)} ${dirName(b)}</strong> · `:''}${fmtDate(s.t)}${s.alt!=null?' · '+fmtEle(s.alt):''}<br>${s.lat.toFixed(5)}, ${s.lon.toFixed(5)} (${fmtAcc(s.acc)})</div>
+  ${s.note?`<p class="note">${esc(s.note)}</p>`:''}<div class="acts"><button class="sm pri" data-act="go" data-id="${s.id}">Go here</button><button class="sm ghost" data-act="map-spot" data-id="${s.id}">Map</button><button class="sm ghost" data-act="edit-spot" data-id="${s.id}">Edit</button><button class="sm ghost" data-act="del-spot" data-id="${s.id}">Delete</button></div></div></div>`).join('');
+ fillPhotos(el)}
+function renderPaths(){const el=$('#pathlist'),arr=tracks.filter(t=>!t.open).sort((a,b)=>b.t0-a.t0);
+ if(!arr.length){el.innerHTML='<div class="empty">No paths yet. On the Map tab, tap <b>Record path</b>, walk your route, then tap <b>Stop</b>.</div>';return}
+ el.innerHTML=arr.map(t=>{const st=fix&&t.pts.length?hav(fix.lat,fix.lon,t.pts[0][0],t.pts[0][1]):null;const eles=t.pts.map(p=>p[2]).filter(v=>v!=null);let gain=0;for(let i=1;i<eles.length;i++){const dd=eles[i]-eles[i-1];if(dd>0)gain+=dd}
+  return `<div class="card nt"><div><h3>${esc(t.name)}</h3><div class="meta"><strong>${fmtD(t.dist)}</strong> · ${fmtDur((t.t1||t.t0)-t.t0)} · ${fmtDate(t.t0)}${eles.length>5?' · ↑ '+fmtEle(gain):''}${st!=null?`<br>Start is ${fmtD(st)} away`:''}</div>
+  <div class="acts"><button class="sm pri" data-act="follow" data-id="${t.id}">Follow</button><button class="sm ghost" data-act="go-start" data-id="${t.id}">Back to start</button><button class="sm ghost" data-act="gpx-trk" data-id="${t.id}">GPX</button><button class="sm ghost" data-act="ren-trk" data-id="${t.id}">Rename</button><button class="sm ghost" data-act="del-trk" data-id="${t.id}">Delete</button></div></div></div>`}).join('')}
+async function renderMore(){$$('[data-units]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.units===units));
+ try{const e=await navigator.storage.estimate();$('#storinfo').textContent=`${spots.length} spots, ${tracks.filter(t=>!t.open).length} paths · using ${(e.usage/1048576).toFixed(1)} MB on this phone.`}catch(e){$('#storinfo').textContent=`${spots.length} spots, ${tracks.length} paths.`}}
+$$('[data-units]').forEach(b=>b.addEventListener('click',()=>{units=b.dataset.units;ls.set('tm_units',units);renderMore();if(fix)onPos({coords:{latitude:fix.lat,longitude:fix.lon,altitude:fix.alt,accuracy:fix.acc,heading:fix.hd,speed:fix.sp},timestamp:fix.t})}));
+
+/* ---------- mark / edit spot ---------- */
+let best=null,editing=null,photoBlob=null,photoChanged=false;
+function sheetFix(){if(editing)return;if(fix&&(!best||fix.acc<=best.acc||Date.now()-best.t>60000))best={...fix};
+ const a=$('#sheetacc');if(!best){a.textContent='Waiting for GPS… you can fill in the name meanwhile.';return}
+ a.innerHTML=`Best reading: <b>${fmtAcc(best.acc)}</b>${best.acc>25?' — wait a few seconds for better accuracy':' — good'}`}
+function openSheet(s){editing=s||null;photoBlob=null;photoChanged=false;best=null;
+ $('#sheettitle').textContent=s?'Edit spot':'Mark this spot';$('#savebtn').textContent=s?'Save changes':'Save spot';
+ $('#sname').value=s?s.name:'';$('#snote').value=s?s.note||'':'';const pv=$('#sprev');pv.hidden=true;pv.removeAttribute('src');
+ if(s){$('#sheetacc').textContent=`Location: ${s.lat.toFixed(5)}, ${s.lon.toFixed(5)} (${fmtAcc(s.acc)})`;if(s.photo)photoURL(s.photo).then(u=>{if(u){pv.src=u;pv.hidden=false;setPh(true)}})}else sheetFix();
+ setPh(!!(s&&s.photo));$('#sheet').showModal()}
+function setPh(has){$('#photobtn').textContent=has?'Retake photo':'Add photo';$('#nophoto').hidden=!has}
+async function shrink(file){try{const bmp=await createImageBitmap(file,{imageOrientation:'from-image'});const k=Math.min(1,1600/Math.max(bmp.width,bmp.height));const c=document.createElement('canvas');c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);const b=await new Promise(r=>c.toBlob(r,'image/jpeg',.82));return b||file}catch(e){return file}}
+$('#photofile').addEventListener('change',async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;photoBlob=await shrink(f);photoChanged=true;const pv=$('#sprev');pv.src=URL.createObjectURL(photoBlob);pv.hidden=false;setPh(true)});
+$('#spotform').addEventListener('submit',async e=>{e.preventDefault();persist();
+ const name=$('#sname').value.trim(),note=$('#snote').value.trim();let s=editing;
+ if(!s){const f=best||fix;if(!f){toast('No GPS fix yet. Give it a moment outdoors.');return}
+  s={id:uid(),lat:+f.lat.toFixed(7),lon:+f.lon.toFixed(7),alt:f.alt!=null?Math.round(f.alt*10)/10:null,acc:Math.round(f.acc),t:Date.now(),photo:null}}
+ s.name=name||('Spot '+new Date(s.t).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}));s.note=note;
+ if(photoChanged){if(s.photo){await DB.del('photos',s.photo).catch(()=>{});purl.delete(s.photo);s.photo=null}
+  if(photoBlob){const pid=uid();await DB.put('photos',{id:pid,blob:photoBlob});s.photo=pid}}
+ await DB.put('spots',s);if(!editing)spots.push(s);$('#sheet').close();drawMap();renderSpots();toast(editing?'Spot updated':'Spot saved');editing=null});
+
+/* ---------- recording ---------- */
+let rec=null,recTimer=null,lastSave=0;
+function recPoint(f){if(f.acc>50)return;const pt=[+f.lat.toFixed(6),+f.lon.toFixed(6),f.alt!=null?Math.round(f.alt*10)/10:null,f.t,Math.round(f.acc)];const last=rec.pts[rec.pts.length-1];
+ if(last){const d=hav(last[0],last[1],pt[0],pt[1]);if(d<Math.max(4,f.acc*.5))return;rec.dist+=d}
+ rec.pts.push(pt);rec.t1=f.t;if(L_live)L_live.addLatLng([pt[0],pt[1]]);if(Date.now()-lastSave>5000){lastSave=Date.now();DB.put('tracks',rec).catch(()=>{})}updRec()}
+function updRec(){if(rec)$('#recstat').textContent=`${fmtDur(Date.now()-rec.t0)} · ${fmtD(rec.dist)} · ${rec.pts.length} pts`}
+function recUI(){$('#recbar').hidden=!rec;$('#recbtn').hidden=!!rec;if(follow)$('#follow').style.top=rec?'70px':'12px';clearInterval(recTimer);if(rec)recTimer=setInterval(updRec,1000);updRec()}
+async function startRec(resume){persist();if(!resume){rec={id:uid(),name:'',t0:Date.now(),t1:Date.now(),pts:[],dist:0,open:true};await DB.put('tracks',rec);tracks.push(rec)}
+ wakeOn();recUI();drawMap();if(fix)recPoint(fix);toast(resume?'Recording resumed. Tap Stop when you are done.':'Recording. Keep this app open on screen.')}
+async function stopRec(){if(!rec)return;if(rec.pts.length<2){if(!confirm('Only '+rec.pts.length+' point recorded. Discard this path?'))return;await DB.del('tracks',rec.id);tracks=tracks.filter(t=>t!==rec);rec=null;recUI();drawMap();wakeOff();return}
+ const def='Path '+new Date(rec.t0).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});const n=prompt('Name this path',def);
+ rec.name=(n&&n.trim())||def;rec.open=false;rec.t1=rec.pts[rec.pts.length-1][3];await DB.put('tracks',rec);const done=rec;rec=null;recUI();wakeOff();drawMap();toast(`Saved ${done.name}: ${fmtD(done.dist)}`)}
+
+/* ---------- go-to navigator ---------- */
+let navT=null,arrived=false;
+function openNav(t){navT=t;arrived=false;askCompass();wakeOn();$('#navname').textContent=t.name;const im=$('#navimg');im.hidden=true;
+ if(t.photo){im.dataset.photo=t.photo;fillPhotos($('#nav'))}else delete im.dataset.photo;
+ $('#navgmaps').href=`https://www.google.com/maps/dir/?api=1&destination=${t.lat},${t.lon}`;$('#nav').hidden=false;updNav()}
+function updNav(){if(!navT)return;if(!fix){$('#navdir').textContent='Waiting for GPS…';return}
+ const d=hav(fix.lat,fix.lon,navT.lat,navT.lon),b=brg(fix.lat,fix.lon,navT.lat,navT.lon);let h=null,src='';
+ if(heading!=null&&Date.now()-hdAt<3000){h=heading;src='c'}else if(fix.hd!=null&&!isNaN(fix.hd)&&fix.sp>0.7){h=fix.hd;src='g'}
+ $('#arw').setAttribute('transform',`rotate(${((h!=null?b-h:b)+360)%360} 100 100)`);$('#nlabel').textContent=h==null?'N':'';
+ $('#navdist').textContent=fmtD(d);$('#navdir').textContent=`Bearing ${Math.round(b)}° ${dirName(b)} · GPS ${fmtAcc(fix.acc)}`;
+ $('#navhint').textContent=src==='c'?'Hold the phone flat. The arrow points the way.':src==='g'?'No compass reading. The arrow uses the direction you are walking.':`No compass reading. The arrow points from north-up: head ${dirName(b)}.`;
+ const here=d<=Math.max(8,Math.min(fix.acc,25));$('#navhere').hidden=!here;if(here&&!arrived){arrived=true;navigator.vibrate?.([150,80,150])}if(d>Math.max(20,fix.acc*1.5))arrived=false}
+function closeNav(){navT=null;$('#nav').hidden=true;wakeOff()}
+
+/* ---------- follow a path ---------- */
+let follow=null;
+function startFollow(t){follow={id:t.id,t,cum:[0]};for(let i=1;i<t.pts.length;i++)follow.cum.push(follow.cum[i-1]+hav(t.pts[i-1][0],t.pts[i-1][1],t.pts[i][0],t.pts[i][1]));
+ $('#fname').textContent='Following: '+t.name;$('#follow').hidden=false;recUI();drawMap();showOnMap(t.pts.map(p=>[p[0],p[1]]));updFollow()}
+function nearest(pts,lat,lon){const kx=Math.cos(rad(lat))*R*Math.PI/180,ky=R*Math.PI/180;let bd=Infinity,bi=0,bt=0;
+ for(let i=0;i<pts.length-1;i++){const ax=(pts[i][1]-lon)*kx,ay=(pts[i][0]-lat)*ky,bx=(pts[i+1][1]-lon)*kx,by=(pts[i+1][0]-lat)*ky,dx=bx-ax,dy=by-ay,l2=dx*dx+dy*dy;
+  let t=l2?-(ax*dx+ay*dy)/l2:0;t=Math.max(0,Math.min(1,t));const px=ax+t*dx,py=ay+t*dy,d=Math.hypot(px,py);if(d<bd){bd=d;bi=i;bt=t}}
+ if(pts.length===1)bd=hav(lat,lon,pts[0][0],pts[0][1]);return{d:bd,i:bi,t:bt}}
+function updFollow(){if(!follow)return;if(!fix){$('#fstat').textContent='Waiting for GPS…';return}const{t,cum}=follow,n=nearest(t.pts,fix.lat,fix.lon);
+ const seg=cum[n.i+1]!=null?cum[n.i+1]-cum[n.i]:0,along=cum[n.i]+n.t*seg,total=cum[cum.length-1];const off=n.d>Math.max(25,fix.acc);
+ $('#fstat').innerHTML=`${off?`<b style="color:var(--bad)">Off path by ${fmtD(n.d)}</b>`:`On path (${fmtD(n.d)} off)`} · to start ${fmtD(along)} · to end ${fmtD(total-along)}`}
+function stopFollow(){follow=null;$('#follow').hidden=true;drawMap()}
+
+/* ---------- export / import ---------- */
+function download(name,data,type){const b=data instanceof Blob?data:new Blob([data],{type});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},3000)}
+const iso=t=>new Date(t).toISOString(),xe=s=>esc(s);
+function gpx(sp,tr){let s='<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Trailmark" xmlns="http://www.topografix.com/GPX/1/1">\n';
+ sp.forEach(p=>s+=`<wpt lat="${p.lat}" lon="${p.lon}">${p.alt!=null?`<ele>${p.alt}</ele>`:''}<time>${iso(p.t)}</time><name>${xe(p.name)}</name>${p.note?`<desc>${xe(p.note)}</desc>`:''}</wpt>\n`);
+ tr.forEach(t=>s+=`<trk><name>${xe(t.name)}</name><trkseg>\n`+t.pts.map(q=>`<trkpt lat="${q[0]}" lon="${q[1]}">${q[2]!=null?`<ele>${q[2]}</ele>`:''}<time>${iso(q[3])}</time></trkpt>`).join('\n')+'\n</trkseg></trk>\n');return s+'</gpx>\n'}
+const fname=s=>(s||'trailmark').replace(/[^\w\- ]+/g,'').trim().replace(/\s+/g,'-').slice(0,60)||'trailmark';
+const today=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};
+const b2d=b=>new Promise(r=>{const f=new FileReader();f.onload=()=>r(f.result);f.readAsDataURL(b)});
+async function backup(){toast('Preparing backup…');const photos=[];for(const p of await DB.all('photos'))photos.push({id:p.id,data:await b2d(p.blob)});
+ download(`trailmark-backup-${today()}.json`,JSON.stringify({app:'trailmark',v:1,saved:Date.now(),spots,tracks:tracks.filter(t=>!t.open),photos}),'application/json')}
+async function importFile(f){const txt=await f.text();let ns=0,nt=0;
+ try{if(/^\s*[{[]/.test(txt)){const j=JSON.parse(txt);if(j.app!=='trailmark')throw 0;
+   for(const p of j.photos||[]){const blob=await (await fetch(p.data)).blob();await DB.put('photos',{id:p.id,blob})}
+   for(const s of j.spots||[]){await DB.put('spots',s);ns++}for(const t of j.tracks||[]){t.open=false;await DB.put('tracks',t);nt++}}
+  else{const x=new DOMParser().parseFromString(txt,'application/xml');if(x.querySelector('parsererror'))throw 0;const tx=(el,n)=>el.getElementsByTagName(n)[0]?.textContent;
+   for(const w of x.getElementsByTagName('wpt')){const t=Date.parse(tx(w,'time'))||Date.now(),e=parseFloat(tx(w,'ele'));await DB.put('spots',{id:uid(),lat:+w.getAttribute('lat'),lon:+w.getAttribute('lon'),alt:isNaN(e)?null:e,acc:0,t,name:tx(w,'name')||'Imported spot',note:tx(w,'desc')||'',photo:null});ns++}
+   const groups=[...x.getElementsByTagName('trk')].map(k=>({name:tx(k,'name'),pts:[...k.getElementsByTagName('trkpt')]})).concat([...x.getElementsByTagName('rte')].map(k=>({name:tx(k,'name'),pts:[...k.getElementsByTagName('rtept')]})));
+   for(const g of groups){if(g.pts.length<2)continue;let t0=Date.now();const pts=g.pts.map((p,i)=>{const e=parseFloat(tx(p,'ele'));const t=Date.parse(tx(p,'time'))||(t0+i*1000);return[+p.getAttribute('lat'),+p.getAttribute('lon'),isNaN(e)?null:e,t,0]});
+    let dist=0;for(let i=1;i<pts.length;i++)dist+=hav(pts[i-1][0],pts[i-1][1],pts[i][0],pts[i][1]);await DB.put('tracks',{id:uid(),name:g.name||f.name.replace(/\.gpx$/i,''),t0:pts[0][3],t1:pts[pts.length-1][3],pts,dist,open:false});nt++}}
+ }catch(e){toast('That file could not be read as a Trailmark backup or GPX file.',4000);return}
+ await load();toast(`Imported ${ns} spots and ${nt} paths`)}
+$('#impfile').addEventListener('change',e=>{const f=e.target.files[0];e.target.value='';if(f)importFile(f)});
+
+/* ---------- actions ---------- */
+const byId=(a,id)=>a.find(x=>x.id===id);
+document.addEventListener('click',async e=>{const b=e.target.closest('[data-act]');if(!b)return;const id=b.dataset.id,a=b.dataset.act;
+ switch(a){
+ case'mark':openSheet();break;
+ case'photo':$('#photofile').click();break;
+ case'nophoto':photoBlob=null;photoChanged=true;$('#sprev').hidden=true;setPh(false);break;
+ case'sheet-cancel':$('#sheet').close();editing=null;break;
+ case'rec':startRec(false);break;
+ case'stop-rec':stopRec();break;
+ case'go':{const s=byId(spots,id);if(s){map?.closePopup();openNav(s)}break}
+ case'map-spot':{const s=byId(spots,id);if(s){showOnMap([[s.lat,s.lon]])}break}
+ case'edit-spot':{const s=byId(spots,id);if(s)openSheet(s);break}
+ case'del-spot':{const s=byId(spots,id);if(s&&confirm(`Delete "${s.name}"? This can't be undone.`)){await DB.del('spots',id);if(s.photo)await DB.del('photos',s.photo).catch(()=>{});spots=spots.filter(x=>x!==s);renderSpots();drawMap()}break}
+ case'view-photo':{const u=await photoURL(id);if(u){$('#lbimg').src=u;$('#lightbox').showModal()}break}
+ case'lb-close':$('#lightbox').close();break;
+ case'follow':{const t=byId(tracks,id);if(t){map?.closePopup();startFollow(t)}break}
+ case'go-start':{const t=byId(tracks,id);if(t)openNav({name:'Start of '+t.name,lat:t.pts[0][0],lon:t.pts[0][1]});break}
+ case'f-start':if(follow){const p=follow.t.pts[0];openNav({name:'Start of '+follow.t.name,lat:p[0],lon:p[1]})}break;
+ case'f-end':if(follow){const p=follow.t.pts[follow.t.pts.length-1];openNav({name:'End of '+follow.t.name,lat:p[0],lon:p[1]})}break;
+ case'f-stop':stopFollow();break;
+ case'gpx-trk':{const t=byId(tracks,id);if(t)download(fname(t.name)+'.gpx',gpx([],[t]),'application/gpx+xml');break}
+ case'ren-trk':{const t=byId(tracks,id);if(!t)break;const n=prompt('Rename path',t.name);if(n&&n.trim()){t.name=n.trim();await DB.put('tracks',t);renderPaths();drawMap()}break}
+ case'del-trk':{const t=byId(tracks,id);if(t&&confirm(`Delete "${t.name}"? This can't be undone.`)){await DB.del('tracks',id);tracks=tracks.filter(x=>x!==t);if(follow&&follow.id===id)stopFollow();renderPaths();drawMap()}break}
+ case'nav-close':closeNav();break;
+ case'nav-map':{const t=navT;closeNav();showOnMap(fix?[[t.lat,t.lon],[fix.lat,fix.lon]]:[[t.lat,t.lon]]);break}
+ case'gpx-all':download(`trailmark-${today()}.gpx`,gpx(spots,tracks.filter(t=>!t.open)),'application/gpx+xml');break;
+ case'backup':backup();break;
+ case'import':$('#impfile').click();break;
+ }});
+
+/* ---------- boot ---------- */
+async function load(){spots=await DB.all('spots');tracks=await DB.all('tracks');drawMap();if(!$('#v-spots').hidden)renderSpots();if(!$('#v-paths').hidden)renderPaths()}
+initMap();startGeo();
+DB.open().then(load).then(()=>{const open=tracks.find(t=>t.open);if(open){rec=open;startRec(true)}}).catch(()=>toast('Storage is unavailable in this browser mode, so nothing can be saved.',6000));
+}
+</script>
+</body>
+</html>
