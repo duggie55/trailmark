@@ -94,6 +94,9 @@ main{flex:1;position:relative;overflow:hidden}
 .pop .row button{flex:1}
 .pop .cp{min-height:28px;padding:0 8px;font-size:12px;margin-left:4px;border-radius:8px}
 .pop .tg{background:#e8e3d8;color:#1d2a24}
+.pop a{color:#1f5fc4;font-weight:600}
+.pop .src{font-size:11px;color:#6a746e;margin-top:6px}
+.pop .lk{display:flex;gap:14px;flex-wrap:wrap;margin-top:6px}
 .pop .ghost{border-color:#cfc8ba;color:#1d2a24}
 .pop .lp{display:inline-block;font-size:11px;font-weight:700;padding:1px 7px;border-radius:99px;background:#efe6fb;color:#5a1fa6;margin-left:6px;vertical-align:2px}
 .rchip{display:flex;align-items:stretch;background:#fff;border-radius:99px;box-shadow:0 2px 8px #0004;overflow:hidden;max-width:min(62vw,300px)}
@@ -157,13 +160,16 @@ main{flex:1;position:relative;overflow:hidden}
 .meta .r{color:var(--rte);font-weight:700}
 .lbadge{display:inline-block;font-size:12px;font-weight:700;padding:1px 8px;border-radius:99px;background:var(--rte);color:#fff;margin-left:6px;vertical-align:2px}
 .warn{color:var(--bad);font-weight:600}
+.meta .ad{color:var(--ink)}
+.biz{font-size:14px;margin:0 0 8px}
+.biz a{font-weight:600}
 .note{font-size:14px;margin:0 0 8px;overflow-wrap:anywhere}
 .acts{display:flex;flex-wrap:wrap;gap:6px}
 .empty{text-align:center;color:var(--mute);padding:36px 16px;border:2px dashed var(--line);border-radius:14px}
 </style>
 <section class="view" id="v-spots" hidden><div class="list">
   <h2>Spots</h2><p class="sub" id="spotsub"></p>
-  <div class="fbar"><input type="search" id="q-spots" placeholder="Search names and notes"><div class="tagbar"></div></div>
+  <div class="fbar"><input type="search" id="q-spots" placeholder="Search names, notes, addresses"><div class="tagbar"></div></div>
   <div id="spotlist"></div></div></section>
 <section class="view" id="v-paths" hidden><div class="list">
   <h2>Paths</h2><p class="sub">Where you actually went. Follow one to retrace it.</p>
@@ -198,6 +204,9 @@ main{flex:1;position:relative;overflow:hidden}
   <div class="set"><h3>Elevation</h3><p id="elevinfo"></p>
     <div class="acts"><button class="ghost" data-act="elev-fill">Look up missing elevations now</button></div>
     <p class="fine">Map elevations come from the USGS 3D Elevation Program (United States) and the Copernicus DEM GLO-90 via Open-Meteo (CC BY 4.0) elsewhere or as a backup. They need a signal; spots saved offline get theirs later.</p></div>
+  <div class="set"><h3>Addresses & businesses</h3><p>When you save a spot, or tap Look up address, the app asks OpenStreetMap for the street address and any business at that point. Only one request per spot, never in the background.</p>
+    <div class="seg"><button data-addr="1">On</button><button data-addr="0">Off</button></div>
+    <p class="fine">Address data © OpenStreetMap contributors, via the free Nominatim service. Rural spots often get only the nearest road or town. For fuller business details, use Open in Google Maps on any spot.</p></div>
   <div class="set"><h3>Export</h3><p>GPX works in Google Earth, Gaia GPS, OsmAnd, CalTopo and most GPS apps. The backup file includes photos and tags.</p>
     <div class="acts"><button class="ghost" data-act="gpx-all">Export all as GPX</button><button class="ghost" data-act="backup">Download backup</button></div></div>
   <div class="set"><h3>Import</h3><p>Restore a Trailmark backup, or load a GPX file with spots, paths or routes.</p>
@@ -346,7 +355,7 @@ function allTags(){const m=new Map();[...spots,...doneTracks(),...routes].forEac
 let filt={tags:[],all:false};try{filt=Object.assign(filt,JSON.parse(ls.get('tm_filter','{}')))}catch(e){}
 const saveFilt=()=>ls.set('tm_filter',JSON.stringify(filt));
 const tagOK=x=>!filt.tags.length||(filt.all?filt.tags.every(t=>(x.tags||[]).includes(t)):filt.tags.some(t=>(x.tags||[]).includes(t)));
-const textOK=(x,q)=>!q||(x.name+' '+(x.note||'')+' '+(x.tags||[]).join(' ')).toLowerCase().includes(q.toLowerCase());
+const textOK=(x,q)=>!q||(x.name+' '+(x.note||'')+' '+(x.tags||[]).join(' ')+' '+(x.place?(x.place.addr||'')+' '+(x.place.biz?x.place.biz.name:''):'')).toLowerCase().includes(q.toLowerCase());
 const tagsHTML=x=>(x.tags||[]).map(t=>`<span class="tg">${esc(t)}</span>`).join('');
 function renderTagbars(){const tags=allTags();filt.tags=filt.tags.filter(t=>tags.some(x=>x.tag===t));
  const h=!tags.length?'<p class="fine" style="margin:0">Add tags to spots, paths and routes to filter them here.</p>':
@@ -392,6 +401,34 @@ function eleDiff(se,approxSpot){const me=myEle();if(se==null||!me)return null;co
 const spotDiff=s=>eleDiff(spotEle(s),s.dem==null);
 const eleSrc=s=>s.dem!=null?(s.demSrc==='USGS'?'USGS map':'map data'):s.alt!=null?'GPS':'';
 const howSaved=s=>s.src==='map'?'Picked on map':s.src==='gpx'?'Imported':s.acc?'GPS '+fmtAcc(s.acc):'GPS';
+
+/* ================= address & business lookup (OSM Nominatim) ================= */
+const addrOn=()=>ls.get('tm_addr','1')==='1';
+const gmapsURL=s=>`https://www.google.com/maps/search/?api=1&query=${s.lat.toFixed(6)},${s.lon.toFixed(6)}`;
+const BIZCAT=['shop','amenity','tourism','office','craft','leisure','healthcare','club'];
+const safeURL=u=>{if(!u)return null;u=String(u).trim();if(!/^https?:\/\//i.test(u))u='https://'+u;try{const x=new URL(u);return /^https?:$/.test(x.protocol)?x.href:null}catch(e){return null}};
+let placeLast=0;const placeBusy=new Set();
+async function lookupPlace(s,manual){if(!addrOn()){if(manual)toast('Address lookups are switched off in More.');return}
+ if(!navigator.onLine){if(manual)toast('No internet connection right now.');return}if(placeBusy.has(s.id))return;placeBusy.add(s.id);
+ try{const wait=placeLast+1100-Date.now();if(wait>0)await sleep(wait);placeLast=Date.now();
+  const r=await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${s.lat.toFixed(6)}&lon=${s.lon.toFixed(6)}&zoom=18&addressdetails=1&extratags=1`,{signal:tmo(12000),headers:{'Accept-Language':'en'}});
+  if(!r.ok)throw 0;const j=await r.json();if(j.error){s.place={addr:null,biz:null,t:Date.now()};await DB.put('spots',s);if(manual)toast('No address found for this spot.');refreshPlace(s);return}
+  const a=j.address||{},town=a.city||a.town||a.village||a.hamlet||a.locality||a.suburb||'',street=[a.house_number,a.road].filter(Boolean).join(' ');
+  const parts=a.house_number?[street,town,[a.state,a.postcode].filter(Boolean).join(' ')]:[a.road||'',town,a.county||'',a.state||''];
+  const addr=parts.filter(Boolean).join(', ')||j.display_name||null;
+  const far=(j.lat&&j.lon)?hav(s.lat,s.lon,+j.lat,+j.lon):0;
+  const x=j.extratags||{};let biz=null;
+  if(j.name&&BIZCAT.includes(j.category))biz={name:j.name,kind:String(j.type||j.category).replace(/_/g,' '),website:safeURL(x.website||x['contact:website']||x.url),phone:x.phone||x['contact:phone']||null};
+  s.place={addr,far:far>120?Math.round(far):0,biz,t:Date.now()};await DB.put('spots',s);if(manual)toast(biz?'Found: '+biz.name:addr?'Address found':'No address found');refreshPlace(s)}
+ catch(e){if(manual)toast('Could not reach the address service. Try again later.')}finally{placeBusy.delete(s.id)}}
+function refreshPlace(s){if(curTab==='spots')renderSpots();if(map&&openSpot===s.id&&map._popup&&map.hasLayer(map._popup))openPop([s.lat,s.lon],spotPop(s))}
+function placeRows(s){const p=s.place;let h='';
+ if(p&&p.biz)h+=`<dt>Business</dt><dd>${esc(p.biz.name)} <span style="font-weight:400;color:#6a746e">(${esc(p.biz.kind)})</span>${p.biz.phone?`<br><span style="font-weight:400">${esc(p.biz.phone)}</span>`:''}</dd>`;
+ if(p&&p.addr)h+=`<dt>Address</dt><dd style="font-weight:400">${esc(p.addr)}${p.far?`<br><span style="color:#6a746e">nearest listed, about ${fmtD(p.far)} away</span>`:''}</dd>`;
+ else if(p)h+=`<dt>Address</dt><dd style="font-weight:400">None found</dd>`;
+ else if(addrOn())h+=`<dt>Address</dt><dd><button class="cp ghost" style="margin:0" data-act="addr" data-id="${s.id}">${placeBusy.has(s.id)?'Looking up…':'Look up address'}</button></dd>`;
+ return h}
+function placeLinks(s){const p=s.place,w=p&&p.biz&&p.biz.website;return `<div class="lk">${w?`<a href="${esc(w)}" target="_blank" rel="noopener">Website</a>`:''}<a href="${gmapsURL(s)}" target="_blank" rel="noopener">Open in Google Maps</a></div>${p?'<div class="src">Address © OpenStreetMap contributors</div>':''}`}
 
 /* ================= GPS ================= */
 let fix=null,centered=false;
@@ -460,11 +497,12 @@ function drawMap(){if(!map)return;L_spots.clearLayers();L_tracks.clearLayers();L
  spots.filter(s=>showAll||tagOK(s)).forEach(s=>L.circleMarker([s.lat,s.lon],{radius:11,color:'#fff',weight:3,fillColor:'#f05a28',fillOpacity:1,bubblingMouseEvents:false}).addTo(L_spots).on('click',()=>spotClick(s)));
  drawDraft();L_live.setLatLngs(rec?rec.pts.map(p=>[p[0],p[1]]):[])}
 function openPop(ll,html){L.popup({offset:[0,-6],maxWidth:280}).setLatLng(ll).setContent(html).openOn(map)}
-function spotClick(s){if(mode==='route')return draftToggle(s.id);if(mode==='pick')return;openPop([s.lat,s.lon],spotPop(s))}
+let openSpot=null;
+function spotClick(s){if(mode==='route')return draftToggle(s.id);if(mode==='pick')return;openSpot=s.id;openPop([s.lat,s.lon],spotPop(s))}
 function spotPop(s){const d=fix?hav(fix.lat,fix.lon,s.lat,s.lon):null,b=fix?brg(fix.lat,fix.lon,s.lat,s.lon):null,se=spotEle(s),df=spotDiff(s),inD=draft.stops.indexOf(s.id);
  return `<div class="pop"><b class="t">${esc(s.name)}</b>${tagsHTML(s)}${s.photo?`<img data-photo="${s.photo}" alt="" hidden>`:''}${s.note?`<div style="margin-top:4px">${esc(s.note)}</div>`:''}
  <dl>${d!=null?`<dt>Distance</dt><dd>${fmtD(d)} ${dirName(b)}</dd>`:''}<dt>Elevation</dt><dd>${se!=null?fmtEle(se)+` <span style="font-weight:400;color:#6a746e">(${eleSrc(s)})</span>`:'Not known yet'}</dd>${df?`<dt>Difference</dt><dd>${df}</dd>`:''}
- <dt>Position</dt><dd>${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}<button class="cp ghost" data-act="copy" data-id="${s.id}">Copy</button></dd><dt>Saved</dt><dd style="font-weight:400">${howSaved(s)} · ${shortDate(s.t)}</dd></dl>
+ ${placeRows(s)}<dt>Position</dt><dd>${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}<button class="cp ghost" data-act="copy" data-id="${s.id}">Copy</button></dd><dt>Saved</dt><dd style="font-weight:400">${howSaved(s)} · ${shortDate(s.t)}</dd></dl>${placeLinks(s)}
  <div class="row"><button class="sm pri" data-act="go" data-id="${s.id}">Go here</button><button class="sm ghost" data-act="draft-add" data-id="${s.id}">${inD>=0?'In route ✓':'Add to route'}</button><button class="sm ghost" data-act="edit-spot" data-id="${s.id}">Edit</button></div></div>`}
 function trackPop(t){const st=trackStats(t);return `<div class="pop"><b class="t">${esc(t.name)}</b>${tagsHTML(t)}<dl><dt>Distance</dt><dd>${fmtD(t.dist)}</dd>${st.gain!=null?`<dt>Climb</dt><dd>↑ ${fmtEle(st.gain)} ↓ ${fmtEle(st.loss)}</dd>`:''}<dt>Recorded</dt><dd style="font-weight:400">${shortDate(t.t0)}</dd></dl>
  <div class="row"><button class="sm pri" data-act="follow-trk" data-id="${t.id}">Follow</button><button class="sm ghost" data-act="stats" data-id="${t.id}">Stats</button></div></div>`}
@@ -498,7 +536,8 @@ function renderSpots(){lastList=Date.now();const el=$('#spotlist'),q=$('#q-spots
  if(!arr.length){el.innerHTML=emptyFilt('spots');return}
  arr.sort((a,b)=>a.d!=null?a.d-b.d:b.s.t-a.s.t);
  el.innerHTML=arr.map(({s,d,b})=>{const se=spotEle(s),df=spotDiff(s);return `<div class="card${s.photo?'':' nt'}">${s.photo?`<button class="thumb" data-act="view-photo" data-id="${s.photo}" aria-label="View photo"><img class="thumb" data-photo="${s.photo}" alt="" hidden></button>`:''}
-  <div><h3>${esc(s.name)}</h3>${tagsHTML(s)}<div class="meta">${d!=null?`<strong>${fmtD(d)} ${dirName(b)}</strong>${df?' · '+df:''}<br>`:''}${se!=null?fmtEle(se)+' · ':''}${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}<br>${howSaved(s)} · ${shortDate(s.t)}</div>
+  <div><h3>${esc(s.name)}</h3>${tagsHTML(s)}<div class="meta">${d!=null?`<strong>${fmtD(d)} ${dirName(b)}</strong>${df?' · '+df:''}<br>`:''}${se!=null?fmtEle(se)+' · ':''}${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}<br>${howSaved(s)} · ${shortDate(s.t)}${s.place&&s.place.addr?`<br><span class="ad">${esc(s.place.addr)}</span>${s.place.far?` (nearest listed, ~${fmtD(s.place.far)} away)`:''}`:''}</div>
+  ${s.place&&s.place.biz?`<p class="biz"><b>${esc(s.place.biz.name)}</b> · ${esc(s.place.biz.kind)}${s.place.biz.website?` · <a href="${esc(s.place.biz.website)}" target="_blank" rel="noopener">Website</a>`:''}${s.place.biz.phone?` · ${esc(s.place.biz.phone)}`:''}</p>`:''}
   ${s.note?`<p class="note">${esc(s.note)}</p>`:''}<div class="acts"><button class="sm pri" data-act="go" data-id="${s.id}">Go here</button><button class="sm ghost" data-act="map-spot" data-id="${s.id}">Map</button><button class="sm ghost" data-act="spot-menu" data-id="${s.id}">More…</button></div></div></div>`}).join('');
  fillPhotos(el)}
 function renderPaths(){const el=$('#pathlist'),q=$('#q-paths').value.trim(),all=doneTracks();
@@ -521,7 +560,7 @@ const RC={get mode(){return ls.get('tm_recmode','auto')},get dist(){return +ls.g
 const DIST_OPTS=()=>imp()?[15,30,50,100,200].map(f=>({m:f*0.3048,l:f+' ft'})):[5,10,15,30,60].map(m=>({m,l:m+' m'}));
 const TIME_OPTS=[5,10,15,30,60,120].map(s=>({s,l:s<60?s+' seconds':s/60+' minute'+(s>60?'s':'')}));
 function recModeTxt(){const m=RC.mode;return m==='dist'?'a point every '+fmtD(RC.dist):m==='time'?'a point every '+RC.time+' s':m==='both'?`every ${RC.time} s if moving`:'auto spacing'}
-function renderMore(){$$('[data-units]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.units===units));
+function renderMore(){$$('[data-units]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.units===units));$$('[data-addr]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.addr===ls.get('tm_addr','1')));
  const m=RC.mode;$$('[data-rm]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.rm===m));
  const opts=DIST_OPTS();let best=opts[0];opts.forEach(o=>{if(Math.abs(o.m-RC.dist)<Math.abs(best.m-RC.dist))best=o});
  $('#recdist').innerHTML=opts.map(o=>`<option value="${o.m.toFixed(3)}"${o===best?' selected':''}>${o.l}</option>`).join('');
@@ -533,6 +572,7 @@ function renderMore(){$$('[data-units]').forEach(b=>b.setAttribute('aria-pressed
  navigator.storage?.estimate?.().then(e=>$('#storinfo').textContent=`${spots.length} spots, ${doneTracks().length} paths, ${routes.length} routes · using ${(e.usage/1048576).toFixed(1)} MB on this phone.`).catch(()=>{})}
 $$('[data-units]').forEach(b=>b.addEventListener('click',()=>{units=b.dataset.units;ls.set('tm_units',units);if(fix)$('#gps span').textContent='GPS '+fmtAcc(fix.acc);refreshAll();updRec()}));
 $$('[data-rm]').forEach(b=>b.addEventListener('click',()=>{ls.set('tm_recmode',b.dataset.rm);renderMore();updRec()}));
+$$('[data-addr]').forEach(b=>b.addEventListener('click',()=>{ls.set('tm_addr',b.dataset.addr);renderMore()}));
 $('#recdist').addEventListener('change',e=>{ls.set('tm_recdist',e.target.value);updRec()});
 $('#rectimesel').addEventListener('change',e=>{ls.set('tm_rectime',e.target.value);updRec()});
 
@@ -557,7 +597,7 @@ $('#spotform').addEventListener('submit',async e=>{e.preventDefault();persist();
  s.name=name||('Spot '+shortDate(s.t));s.note=note;s.tags=getTags();
  if(photoChanged){if(s.photo){await DB.del('photos',s.photo).catch(()=>{});purl.delete(s.photo);s.photo=null}if(photoBlob){const pid=uid();await DB.put('photos',{id:pid,blob:photoBlob});s.photo=pid}}
  await DB.put('spots',s);const isNew=!editing;if(isNew)spots.push(s);$('#sheet').close();toast(isNew?'Spot saved':'Spot updated');editing=null;
- if(picked&&mode==='pick')setMode(null);picked=null;refreshAll();if(isNew)fillElev()});
+ if(picked&&mode==='pick')setMode(null);picked=null;refreshAll();if(isNew){fillElev();lookupPlace(s)}});
 
 /* ================= details / menu / stats dialogs ================= */
 let detItem=null,detKind=null,getDTags=null,menuItems=[];
@@ -678,7 +718,7 @@ function editRoute(r){if(draft.stops.length&&draft.id!==r.id&&!confirm('Replace 
 /* ================= export / import ================= */
 function download(name,data,type){const b=new Blob([data],{type});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},3000)}
 const iso=t=>new Date(t).toISOString();
-const wpt=(s,tag='wpt')=>{const e=spotEle(s);return `<${tag} lat="${s.lat}" lon="${s.lon}">${e!=null?`<ele>${e}</ele>`:''}<time>${iso(s.t)}</time><name>${esc(s.name)}</name>${s.note||s.tags?.length?`<desc>${esc([s.note,s.tags?.length?'Tags: '+s.tags.join(', '):''].filter(Boolean).join(' — '))}</desc>`:''}</${tag}>`};
+const wpt=(s,tag='wpt')=>{const e=spotEle(s);return `<${tag} lat="${s.lat}" lon="${s.lon}">${e!=null?`<ele>${e}</ele>`:''}<time>${iso(s.t)}</time><name>${esc(s.name)}</name>${s.note||s.tags?.length||s.place?.addr?`<desc>${esc([s.note,s.place?.biz?.name,s.place?.addr,s.tags?.length?'Tags: '+s.tags.join(', '):''].filter(Boolean).join(' — '))}</desc>`:''}</${tag}>`};
 function gpx(sp,tr,rt){let s='<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Trailmark" xmlns="http://www.topografix.com/GPX/1/1">\n';
  sp.forEach(p=>s+=wpt(p)+'\n');
  rt.forEach(r=>s+=`<rte><name>${esc(r.name)}</name>\n${routeStops(r).map(p=>wpt(p,'rtept')).join('\n')}\n</rte>\n`);
@@ -732,7 +772,7 @@ async function onAct(e){const b=e.target.closest('[data-act]');if(!b)return;cons
  case'view-photo':{const u=await photoURL(id);if(u){$('#lbimg').src=u;$('#lightbox').showModal()}break}
  case'lb-close':$('#lightbox').close();break;
  case'draft-add':{const s=S();if(!s)break;const was=draft.stops.includes(id);if(draftToggle(id)!==false){map?.closePopup();if(mode!=='route')toast(was?'Removed from your route.':`Added as stop ${draft.stops.indexOf(id)+1}. Tap Plan route on the map to finish it.`)}break}
- case'spot-menu':{const s=S();if(!s)break;const inD=draft.stops.includes(s.id);menu(s.name,[{label:inD?'Remove from route being planned':'Add to route being planned',fn:()=>{if(draftToggle(s.id)===false)return;toast(inD?'Removed from your route.':`Added as stop ${draft.stops.indexOf(s.id)+1}. Tap Plan route on the map to finish it.`)}},{label:'Edit name, note, tags or photo',fn:()=>openSheet(s)},{label:'Copy coordinates',fn:()=>copyCoords(s)},{label:'Driving directions to here',fn:()=>openURL(driveURL([s],true))},{label:'Export as GPX',fn:()=>download(fname(s.name)+'.gpx',gpx([s],[],[]),'application/gpx+xml')},{label:'Delete spot',danger:true,fn:()=>deleteSpot(s)}]);break}
+ case'spot-menu':{const s=S();if(!s)break;const inD=draft.stops.includes(s.id);menu(s.name,[{label:inD?'Remove from route being planned':'Add to route being planned',fn:()=>{if(draftToggle(s.id)===false)return;toast(inD?'Removed from your route.':`Added as stop ${draft.stops.indexOf(s.id)+1}. Tap Plan route on the map to finish it.`)}},{label:'Edit name, note, tags or photo',fn:()=>openSheet(s)},{label:'Copy coordinates',fn:()=>copyCoords(s)},{label:s.place?'Look up address & business again':'Look up address & business',fn:()=>lookupPlace(s,true)},{label:'Open in Google Maps',fn:()=>openURL(gmapsURL(s))},{label:'Driving directions to here',fn:()=>openURL(driveURL([s],true,false))},{label:'Export as GPX',fn:()=>download(fname(s.name)+'.gpx',gpx([s],[],[]),'application/gpx+xml')},{label:'Delete spot',danger:true,fn:()=>deleteSpot(s)}]);break}
  case'follow-trk':{const t=T();if(t){map?.closePopup();startFollow('trk',t)}break}
  case'stats':{const t=T();if(t){map?.closePopup();openStats(t)}break}
  case'map-trk':{const t=T();if(t){showLayer(L_tracks,'tm_vPaths');fitTo(t.pts.map(p=>[p[0],p[1]]))}break}
@@ -762,6 +802,7 @@ async function onAct(e){const b=e.target.closest('[data-act]');if(!b)return;cons
  case'backup':backup();break;
  case'import':$('#impfile').click();break;
  case'elev-fill':fillElev(true);break;
+ case'addr':{const s=S();if(s){b.textContent='Looking up…';b.disabled=true;lookupPlace(s,true)}break}
  case'rte-show':{const r=Rt();if(r){map?.closePopup();showRoute(r,!shownR.has(r.id))}break}
  case'rchip-hide':{shownR.clear();saveShown();map?.closePopup();drawMap();renderRoutes();break}
  case'rchip-zoom':{const ids=[...shownR];if(ids.length===1){const r=byId(routes,ids[0]);if(r)fitTo(routeLine(r));break}
