@@ -130,6 +130,10 @@ main{flex:1;position:relative;overflow:hidden}
       <div class="pt"><b>Move the map to line up the crosshair</b><span id="pickcoord"></span></div>
       <div class="row"><button class="ghost" data-act="pick-cancel">Cancel</button><button class="pri" data-act="pick-save">Save spot here</button></div>
     </div>
+    <div class="card2" id="movebar" hidden>
+      <div class="pt"><b id="mvtitle">Move spot</b><span id="mvinfo"></span></div>
+      <div class="row"><button class="ghost sm" data-act="mv-cancel">Cancel</button><button class="ghost sm" data-act="mv-here">To my location</button><button class="pri sm" data-act="mv-save" style="flex:1.5">Save new position</button></div>
+    </div>
     <div class="card2" id="routebar" hidden>
       <div class="pt"><b id="rtitle">New route</b><span id="rhint"></span></div>
       <ol id="rlist"></ol>
@@ -215,6 +219,7 @@ main{flex:1;position:relative;overflow:hidden}
     <li>While recording, keep Trailmark open and on screen. The app keeps the screen awake; if you switch apps, Android may pause GPS for the browser.</li>
     <li>When marking a spot, wait a few seconds for the accuracy number to drop.</li>
     <li>Press and hold anywhere on the map to save a spot there.</li>
+    <li>To fix a spot's position, tap it on the map and choose Move, then line it up under the crosshair.</li>
     <li>To declutter the map, open the map-type menu (stacked squares, top right) and switch Spots or Paths off. Routes only appear when you choose Show on map.</li>
     <li>For the Go-here arrow, hold the phone flat. Wave it in a figure 8 if the compass seems off.</li>
     <li>Make a backup now and then. Clearing the browser's site data deletes everything.</li></ul></div>
@@ -400,7 +405,7 @@ function eleDiff(se,approxSpot){const me=myEle();if(se==null||!me)return null;co
  return Math.abs(d)<thr?'About level with you':`${d>0?'+':'−'}${v} ${d>0?'above':'below'} you${ap?' (approx.)':''}`}
 const spotDiff=s=>eleDiff(spotEle(s),s.dem==null);
 const eleSrc=s=>s.dem!=null?(s.demSrc==='USGS'?'USGS map':'map data'):s.alt!=null?'GPS':'';
-const howSaved=s=>s.src==='map'?'Picked on map':s.src==='gpx'?'Imported':s.acc?'GPS '+fmtAcc(s.acc):'GPS';
+const howSaved=s=>s.src==='moved'?'Moved on map':s.src==='map'?'Picked on map':s.src==='gpx'?'Imported':s.acc?'GPS '+fmtAcc(s.acc):'GPS';
 
 /* ================= address & business lookup (OSM Nominatim) ================= */
 const addrOn=()=>ls.get('tm_addr','1')==='1';
@@ -449,6 +454,7 @@ function wakeOff(){if(!rec&&!navT&&wl){wl.release().catch(()=>{});wl=null}}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&(rec||navT))wakeOn()});
 
 /* ================= map ================= */
+let moving=null,mvLine=null;
 let map=null,L_spots,L_tracks,L_routes,L_focus,L_live,L_draft,meDot,meAcc,mode=null,rchipEl=null;
 let shownR=new Set();try{shownR=new Set(JSON.parse(ls.get('tm_shownR','[]')))}catch(e){}
 const saveShown=()=>ls.set('tm_shownR',JSON.stringify([...shownR]));
@@ -471,8 +477,8 @@ function initMap(){if(!window.L){$('#map').innerHTML='<p class="nomap">The map n
  map.on('overlayadd overlayremove',e=>{const on=e.type==='overlayadd';if(e.layer===L_spots)ls.set('tm_vSpots',on?'1':'0');if(e.layer===L_tracks)ls.set('tm_vPaths',on?'1':'0')});
  L_live=L.polyline([],{color:'#f05a28',weight:5,opacity:.9}).addTo(map);
  map.on('popupopen',e=>fillPhotos(e.popup.getElement()));
- map.on('click',e=>{if(mode==='pick')map.panTo(e.latlng)});
- map.on('move',()=>{if(mode==='pick')updPick()});
+ map.on('click',e=>{if(mode==='pick'||mode==='move')map.panTo(e.latlng)});
+ map.on('move',()=>{if(mode==='pick')updPick();if(mode==='move')updMove()});
  map.on('contextmenu',e=>{if(!mode)openSheet(null,{lat:e.latlng.lat,lon:e.latlng.lng})})}
 function drawMe(){if(!map||!fix)return;const ll=[fix.lat,fix.lon];
  if(!meDot){meAcc=L.circle(ll,{radius:fix.acc,color:'#2f6bd6',weight:1,fillOpacity:.12,interactive:false}).addTo(map);meDot=L.circleMarker(ll,{radius:8,color:'#fff',weight:3,fillColor:'#2f6bd6',fillOpacity:1,interactive:false}).addTo(map)}
@@ -494,16 +500,16 @@ function drawMap(){if(!map)return;L_spots.clearLayers();L_tracks.clearLayers();L
   st.forEach((s,i)=>L.marker([s.lat,s.lon],{icon:numIcon(i+1,col),zIndexOffset:900,bubblingMouseEvents:false}).on('click',()=>spotClick(s)).addTo(L_routes))});
  renderRChip();
  const showAll=mode==='route';
- spots.filter(s=>showAll||tagOK(s)).forEach(s=>L.circleMarker([s.lat,s.lon],{radius:11,color:'#fff',weight:3,fillColor:'#f05a28',fillOpacity:1,bubblingMouseEvents:false}).addTo(L_spots).on('click',()=>spotClick(s)));
- drawDraft();L_live.setLatLngs(rec?rec.pts.map(p=>[p[0],p[1]]):[])}
+ spots.filter(s=>(showAll||tagOK(s))&&!(moving&&mode==='move'&&s.id===moving.id)).forEach(s=>L.circleMarker([s.lat,s.lon],{radius:11,color:'#fff',weight:3,fillColor:'#f05a28',fillOpacity:1,bubblingMouseEvents:false}).addTo(L_spots).on('click',()=>spotClick(s)));
+ drawDraft();drawMove();L_live.setLatLngs(rec?rec.pts.map(p=>[p[0],p[1]]):[])}
 function openPop(ll,html){L.popup({offset:[0,-6],maxWidth:280}).setLatLng(ll).setContent(html).openOn(map)}
 let openSpot=null;
-function spotClick(s){if(mode==='route')return draftToggle(s.id);if(mode==='pick')return;openSpot=s.id;openPop([s.lat,s.lon],spotPop(s))}
+function spotClick(s){if(mode==='route')return draftToggle(s.id);if(mode==='pick'||mode==='move')return;openSpot=s.id;openPop([s.lat,s.lon],spotPop(s))}
 function spotPop(s){const d=fix?hav(fix.lat,fix.lon,s.lat,s.lon):null,b=fix?brg(fix.lat,fix.lon,s.lat,s.lon):null,se=spotEle(s),df=spotDiff(s),inD=draft.stops.indexOf(s.id);
  return `<div class="pop"><b class="t">${esc(s.name)}</b>${tagsHTML(s)}${s.photo?`<img data-photo="${s.photo}" alt="" hidden>`:''}${s.note?`<div style="margin-top:4px">${esc(s.note)}</div>`:''}
  <dl>${d!=null?`<dt>Distance</dt><dd>${fmtD(d)} ${dirName(b)}</dd>`:''}<dt>Elevation</dt><dd>${se!=null?fmtEle(se)+` <span style="font-weight:400;color:#6a746e">(${eleSrc(s)})</span>`:'Not known yet'}</dd>${df?`<dt>Difference</dt><dd>${df}</dd>`:''}
  ${placeRows(s)}<dt>Position</dt><dd>${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}<button class="cp ghost" data-act="copy" data-id="${s.id}">Copy</button></dd><dt>Saved</dt><dd style="font-weight:400">${howSaved(s)} · ${shortDate(s.t)}</dd></dl>${placeLinks(s)}
- <div class="row"><button class="sm pri" data-act="go" data-id="${s.id}">Go here</button><button class="sm ghost" data-act="draft-add" data-id="${s.id}">${inD>=0?'In route ✓':'Add to route'}</button><button class="sm ghost" data-act="edit-spot" data-id="${s.id}">Edit</button></div></div>`}
+ <div class="row"><button class="sm pri" data-act="go" data-id="${s.id}">Go here</button><button class="sm ghost" data-act="draft-add" data-id="${s.id}">${inD>=0?'In route ✓':'Add to route'}</button><button class="sm ghost" data-act="edit-spot" data-id="${s.id}">Edit</button><button class="sm ghost" data-act="move-spot" data-id="${s.id}">Move</button></div></div>`}
 function trackPop(t){const st=trackStats(t);return `<div class="pop"><b class="t">${esc(t.name)}</b>${tagsHTML(t)}<dl><dt>Distance</dt><dd>${fmtD(t.dist)}</dd>${st.gain!=null?`<dt>Climb</dt><dd>↑ ${fmtEle(st.gain)} ↓ ${fmtEle(st.loss)}</dd>`:''}<dt>Recorded</dt><dd style="font-weight:400">${shortDate(t.t0)}</dd></dl>
  <div class="row"><button class="sm pri" data-act="follow-trk" data-id="${t.id}">Follow</button><button class="sm ghost" data-act="stats" data-id="${t.id}">Stats</button></div></div>`}
 function routePop(r){const st=routeStops(r);return `<div class="pop"><b class="t">${esc(r.name)}${r.loop?'<span class="lp">Loop</span>':''}</b>${tagsHTML(r)}<dl><dt>Stops</dt><dd style="font-weight:400">${st.map((s,i)=>`${i+1}. ${esc(s.name)}`).join('<br>')}${r.loop&&st.length>1?`<br>→ back to 1. ${esc(st[0].name)}`:''}</dd><dt>Distance</dt><dd>${fmtD(routeDist(st,r.loop))} <span style="font-weight:400;color:#6a746e">(straight-line)</span></dd></dl>
@@ -511,7 +517,7 @@ function routePop(r){const st=routeStops(r);return `<div class="pop"><b class="t
 function fitTo(latlngs){tab('map');if(!map||!latlngs.length)return;setTimeout(()=>{map.invalidateSize();if(latlngs.length===1)map.setView(latlngs[0],Math.max(map.getZoom(),16));else map.fitBounds(L.latLngBounds(latlngs),{padding:[50,50],maxZoom:17})},60)}
 
 /* ================= modes ================= */
-function setMode(m){mode=m;$('#cross').hidden=m!=='pick';$('#pickbar').hidden=m!=='pick';$('#routebar').hidden=m!=='route';
+function setMode(m){mode=m;if(m!=='move'){moving=null;mvLine=null}$('#cross').hidden=!(m==='pick'||m==='move');$('#pickbar').hidden=m!=='pick';$('#movebar').hidden=m!=='move';$('#routebar').hidden=m!=='route';
  $('#fab').hidden=!!m;$('#tools').hidden=!!m||!!follow;$('#follow').hidden=!follow||!!m;map?.closePopup();if(m==='route')showLayer(L_spots,'tm_vSpots');
  if(m==='pick'){if(map&&map.getZoom()<14&&fix)map.setView([fix.lat,fix.lon],16);updPick()}
  if(m==='route'){renderDraft();const ll=routeStops(draft).map(s=>[s.lat,s.lon]);const all=ll.length>1?ll:spots.filter(tagOK).map(s=>[s.lat,s.lon]);if(map&&all.length>1)map.fitBounds(L.latLngBounds(all),{padding:[50,50],maxZoom:16})}
@@ -683,6 +689,24 @@ function updFollow(){if(!follow)return;if(!fix){$('#fstat').textContent='Waiting
  else $('#fstat').innerHTML=`${offTxt} · to start ${fmtD(along)} · to end ${fmtD(total-along)}`}
 function stopFollow(){follow=null;$('#follow').hidden=true;$('#tools').hidden=!!mode;drawMap()}
 
+/* ================= move a spot ================= */
+function startMove(s){if(!map){toast('The map needs an internet connection to move spots.');return}if(mode)setMode(null);map.closePopup();tab('map');showLayer(L_spots,'tm_vSpots');
+ moving=s;$('#mvtitle').textContent='Moving: '+s.name;setMode('move');setTimeout(()=>{map.invalidateSize();map.setView([s.lat,s.lon],Math.max(map.getZoom(),17));updMove()},60)}
+function drawMove(){if(mode!=='move'||!moving||!L_draft)return;const c=map.getCenter();
+ L.circleMarker([moving.lat,moving.lon],{radius:9,color:'#fff',weight:2,fillColor:'#8a8f8b',fillOpacity:.85,interactive:false}).bindTooltip('Old position',{permanent:false}).addTo(L_draft);
+ mvLine=L.polyline([[moving.lat,moving.lon],[c.lat,c.lng]],{color:'#f05a28',weight:2.5,dashArray:'4 6',interactive:false}).addTo(L_draft)}
+function updMove(){if(!moving||!map)return;const c=map.getCenter();if(mvLine)mvLine.setLatLngs([[moving.lat,moving.lon],[c.lat,c.lng]]);
+ const d=hav(moving.lat,moving.lon,c.lat,c.lng),b=brg(moving.lat,moving.lon,c.lat,c.lng);
+ $('#mvinfo').textContent=`${c.lat.toFixed(5)}, ${c.lng.toFixed(5)} · ${d<0.5?'not moved yet':'moved '+fmtD(d)+' '+dirName(b)} · drag the map or tap to jump`}
+async function saveMove(){const s=moving;if(!s||!map)return;const c=map.getCenter(),d=hav(s.lat,s.lon,c.lat,c.lng);if(d<0.5){toast('The spot has not moved.');setMode(null);return}
+ s.prev={lat:s.lat,lon:s.lon,alt:s.alt,acc:s.acc,src:s.src,dem:s.dem,demSrc:s.demSrc,place:s.place||null,t:Date.now()};
+ s.lat=+c.lat.toFixed(7);s.lon=+c.lng.toFixed(7);s.alt=null;s.acc=null;s.src='moved';s.dem=null;s.demSrc=null;s.place=null;
+ await DB.put('spots',s);setMode(null);refreshAll();toast(`Moved ${fmtD(d)}. Undo is in the spot's More… menu.`,4000);
+ if(follow&&follow.kind==='rte'&&follow.item.stops.includes(s.id))startFollow('rte',follow.item);
+ fillElev();lookupPlace(s)}
+async function undoMove(s){const p=s.prev;if(!p)return;Object.assign(s,{lat:p.lat,lon:p.lon,alt:p.alt,acc:p.acc,src:p.src,dem:p.dem,demSrc:p.demSrc,place:p.place});delete s.prev;
+ await DB.put('spots',s);refreshAll();toast('Move undone: '+s.name+' is back where it was.')}
+
 /* ================= routes & draft ================= */
 let draft={id:null,stops:[],fromHere:true,loop:false};try{draft=Object.assign(draft,JSON.parse(ls.get('tm_draft','{}')))}catch(e){}
 const saveDraft=()=>ls.set('tm_draft',JSON.stringify(draft));
@@ -772,7 +796,7 @@ async function onAct(e){const b=e.target.closest('[data-act]');if(!b)return;cons
  case'view-photo':{const u=await photoURL(id);if(u){$('#lbimg').src=u;$('#lightbox').showModal()}break}
  case'lb-close':$('#lightbox').close();break;
  case'draft-add':{const s=S();if(!s)break;const was=draft.stops.includes(id);if(draftToggle(id)!==false){map?.closePopup();if(mode!=='route')toast(was?'Removed from your route.':`Added as stop ${draft.stops.indexOf(id)+1}. Tap Plan route on the map to finish it.`)}break}
- case'spot-menu':{const s=S();if(!s)break;const inD=draft.stops.includes(s.id);menu(s.name,[{label:inD?'Remove from route being planned':'Add to route being planned',fn:()=>{if(draftToggle(s.id)===false)return;toast(inD?'Removed from your route.':`Added as stop ${draft.stops.indexOf(s.id)+1}. Tap Plan route on the map to finish it.`)}},{label:'Edit name, note, tags or photo',fn:()=>openSheet(s)},{label:'Copy coordinates',fn:()=>copyCoords(s)},{label:s.place?'Look up address & business again':'Look up address & business',fn:()=>lookupPlace(s,true)},{label:'Open in Google Maps',fn:()=>openURL(gmapsURL(s))},{label:'Driving directions to here',fn:()=>openURL(driveURL([s],true,false))},{label:'Export as GPX',fn:()=>download(fname(s.name)+'.gpx',gpx([s],[],[]),'application/gpx+xml')},{label:'Delete spot',danger:true,fn:()=>deleteSpot(s)}]);break}
+ case'spot-menu':{const s=S();if(!s)break;const inD=draft.stops.includes(s.id);menu(s.name,[{label:inD?'Remove from route being planned':'Add to route being planned',fn:()=>{if(draftToggle(s.id)===false)return;toast(inD?'Removed from your route.':`Added as stop ${draft.stops.indexOf(s.id)+1}. Tap Plan route on the map to finish it.`)}},{label:'Edit name, note, tags or photo',fn:()=>openSheet(s)},{label:'Move on map',fn:()=>startMove(s)},...(s.prev?[{label:'Undo last move',fn:()=>undoMove(s)}]:[]),{label:'Copy coordinates',fn:()=>copyCoords(s)},{label:s.place?'Look up address & business again':'Look up address & business',fn:()=>lookupPlace(s,true)},{label:'Open in Google Maps',fn:()=>openURL(gmapsURL(s))},{label:'Driving directions to here',fn:()=>openURL(driveURL([s],true,false))},{label:'Export as GPX',fn:()=>download(fname(s.name)+'.gpx',gpx([s],[],[]),'application/gpx+xml')},{label:'Delete spot',danger:true,fn:()=>deleteSpot(s)}]);break}
  case'follow-trk':{const t=T();if(t){map?.closePopup();startFollow('trk',t)}break}
  case'stats':{const t=T();if(t){map?.closePopup();openStats(t)}break}
  case'map-trk':{const t=T();if(t){showLayer(L_tracks,'tm_vPaths');fitTo(t.pts.map(p=>[p[0],p[1]]))}break}
@@ -802,6 +826,10 @@ async function onAct(e){const b=e.target.closest('[data-act]');if(!b)return;cons
  case'backup':backup();break;
  case'import':$('#impfile').click();break;
  case'elev-fill':fillElev(true);break;
+ case'move-spot':{const s=S();if(s)startMove(s);break}
+ case'mv-cancel':setMode(null);break;
+ case'mv-here':if(fix&&map)map.setView([fix.lat,fix.lon],Math.max(map.getZoom(),17));else toast('Waiting for a GPS fix…');break;
+ case'mv-save':saveMove();break;
  case'addr':{const s=S();if(s){b.textContent='Looking up…';b.disabled=true;lookupPlace(s,true)}break}
  case'rte-show':{const r=Rt();if(r){map?.closePopup();showRoute(r,!shownR.has(r.id))}break}
  case'rchip-hide':{shownR.clear();saveShown();map?.closePopup();drawMap();renderRoutes();break}
